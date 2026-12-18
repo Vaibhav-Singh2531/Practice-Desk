@@ -1,0 +1,10 @@
+{
+  "provider": "python",
+  "packages": {
+    "python": "3.12"
+  },
+  "deploy": {
+    "aptPackages": ["tesseract-ocr", "tesseract-ocr-eng"],
+    "startCommand": "python run.py worker"
+  }
+}
