@@ -47,7 +47,10 @@ async function api(url, data) {
   }
   if (!response.ok) {
     const error = await response.json().catch(()=>({}))
-    throw new Error(typeof error.detail==='string' ? error.detail : 'Check your input and try again.')
+    if (typeof error.detail==='string') throw new Error(error.detail)
+    if (response.status===413) throw new Error('Upload too large. Try a smaller file or fewer documents.')
+    if (response.status>=500) throw new Error('The server is unavailable. Please try again.')
+    throw new Error('Check your input and try again.')
   }
   return response.json()
 }
@@ -292,4 +295,20 @@ async function inspect(id,page=1,passage='') {
   jump(page,passage)
 }
 
-start().catch(error=>{if(user || !$('.auth')) notify(error.message)})
+async function boot() {
+  root.innerHTML = `<main class="auth"><section>${logo}<p role="status">Opening your workspace…</p></section></main>`
+  try {
+    await start()
+  } catch (error) {
+    // A 401 already rendered the sign-in form.
+    if ($('#toggle')) return
+    root.innerHTML = `<main class="auth"><section>${logo}
+      <h1>Unable to open Practice Desk</h1>
+      <p role="alert">${esc(error.message)}</p>
+      <button class="primary" id="retry-start">Try again</button>
+      <a href="/healthz">Check service status</a></section></main>`
+    $('#retry-start').onclick = boot
+  }
+}
+
+boot()

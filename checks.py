@@ -164,7 +164,13 @@ if __name__ == '__main__':
         connection.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
     try:
         os.environ['PGOPTIONS'] = '-c search_path='+schema
-        db.initialize()
+        with patch.dict(os.environ, VERCEL='1', DATABASE_URL='', POSTGRES_URL=''):
+            missing = TestClient(app).get('/api/me')
+            check('Missing hosted database',missing.status_code==503 and 'DATABASE_URL' in missing.json()['detail'])
+        # Exercise a fresh ASGI deployment without the local run.py launcher.
+        with TestClient(app) as client:
+            check('First request creates tables',client.get('/api/me').status_code==401)
+            check('Database readiness',client.get('/healthz').json()=={'status':'ok'})
         run()
     finally:
         with db.connect() as connection:

@@ -12,7 +12,7 @@ const result = {
   fields:{vendor:{page:1,anchor:'Vendor',value:'North'}}, warnings:[], items:[]
 }
 
-async function setup(t, signedIn=true, extraction=result) {
+async function setup(t, signedIn=true, extraction=result, firstResponse=null) {
   // Only in-memory fixtures. jsdom resource loading is disabled.
   const dom = new JSDOM(html,{runScripts:'outside-only'})
   const {window} = dom
@@ -31,7 +31,13 @@ async function setup(t, signedIn=true, extraction=result) {
     switch(path) {
       case '/api/session': signedIn=true;return response({id:1})
       case '/api/logout': signedIn=false;return response({})
-      case '/api/me': return signedIn ? response(profile):{status:401}
+      case '/api/me':
+        if (firstResponse) {
+          const failure = firstResponse
+          firstResponse = null
+          return failure
+        }
+        return signedIn ? response(profile):{status:401}
       case '/api/clients/1': return response(one)
       case '/api/clients/2': return response(two)
       case '/api/clients/1/documents/5': return response({name:file.name,result:extraction})
@@ -66,6 +72,21 @@ test('Sign-up, session, sign-out and escaped filenames',async t=>{
   assert.equal($('sample'),null)
   await $('#out').onclick()
   assert.equal($('h1').textContent,'Sign in')
+})
+
+test('Database outage shows a persistent message and retry restores sign-in',async t=>{
+  const failure = {status:503, json:async()=>({detail:'Database is not configured.'})}
+  const {$}=await setup(t,false,result,failure)
+  assert.match($('[role="alert"]').textContent,/Database is not configured/)
+  await $('#retry-start').onclick()
+  assert.equal($('h1').textContent,'Sign in')
+})
+
+test('Non-JSON server error at startup does not blame user input',async t=>{
+  const {$}=await setup(t,true,result,{status:500,json:async()=>{throw Error('Not JSON')}})
+  assert.match($('[role="alert"]').textContent,/server is unavailable/)
+  await $('#retry-start').onclick()
+  assert.equal($('.top h1').textContent,'Alpha')
 })
 
 test('Filter, retry and duplicate upload feedback',async t=>{

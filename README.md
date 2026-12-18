@@ -55,6 +55,15 @@ Run `python checks.py` from this folder with the fixtures present, Tesseract ins
 
 ## Public demo deployment
 
+### Vercel web service
+
+1. Connect a hosted PostgreSQL database such as Neon to this Vercel project. In **Settings → Environment Variables**, confirm that Production has `DATABASE_URL` or `POSTGRES_URL` with the provider's PostgreSQL connection string. The app prefers `DATABASE_URL` when both are set. Set `SECURE_COOKIE=1`. Keep the connection string in server-side environment settings.
+2. Redeploy after changing environment variables. Vercel imports the FastAPI instance in `app.py`. The first database request creates missing tables using `schema.sql`, so the database role needs schema creation privileges for initial setup. You can also apply that file through your database provider's SQL editor.
+3. Check `/healthz` for `{"status":"ok"}`. A signed-out request to `/api/me` should return HTTP 401. Select **Create a new practice** on a fresh database. Accounts and documents on your laptop are separate from the hosted database.
+4. Run `python run.py worker` on a persistent Python service with the same hosted database URL, the dependencies in `requirements.txt`, and Tesseract with English data. Vercel runs the web app only. A healthy web service can still show queued jobs until this worker is running. Verify a scanned invoice reaches Ready. Keep upload requests below the hosting provider's request size limit.
+
+### Standalone web service and worker
+
 1. When ready to publish, initialize a new repository, review the files, create the first commit and push it to a public repository. Record the exact revision with `git rev-parse HEAD`.
 2. Provision a private PostgreSQL database and two Python 3.12 services from the same revision. Install dependencies on both with `python -m pip install -r requirements.txt`. Install Tesseract and its English language data on the worker. Set the same private `DATABASE_URL` on both services. They initialize the schema automatically.
 3. Start the web service with `python run.py web` and the persistent background worker with `python run.py worker`. Expose the web service over HTTPS, set `HOST=0.0.0.0`, `SECURE_COOKIE=1` and use the hosting provider's `PORT`. Configure `GET /healthz` for database readiness. Upload a scanned document and verify it reaches Ready to check the worker.

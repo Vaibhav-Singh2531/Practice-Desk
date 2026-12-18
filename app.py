@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import secrets
 from threading import Lock
@@ -7,12 +8,12 @@ import pymupdf
 import psycopg
 from fastapi import FastAPI, Request, Response, HTTPException, Depends, UploadFile
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from db import connect, digest, enqueue, new_user, password_hash, ROOT
+from db import MissingDatabaseURL, connect, create_tables, digest, enqueue, new_user, password_hash, ROOT
 from extract import render, open_image
 from search import retrieve, VERSION
 
@@ -27,14 +28,20 @@ def home():
     return FileResponse(ROOT/'static/index.html')
 
 
-@app.get('/healthz')
-def health():
-    try:
-        with connect() as db:
-            db.execute('SELECT 1 FROM clients LIMIT 1')
-    except (psycopg.Error, OSError):
-        raise HTTPException(503, 'Database unavailable') from None
-    return {'status':'ok'}
+@app.exception_handler(MissingDatabaseURL)
+@app.exception_handler(psycopg.Error)
+async def database_error(request: Request, exc: Exception):
+    # Never log connection strings, SQL parameters or database error text.
+    logging.error('Database failure: %s SQLSTATE=%s', type(exc).__name__, getattr(exc, 'sqlstate', None))
+    if isinstance(exc, MissingDatabaseURL):
+        detail = 'Database is not configured. Set DATABASE_URL and redeploy.'
+    elif isinstance(exc, psycopg.errors.InsufficientPrivilege):
+        detail = 'Database permissions are insufficient. Check schema and table access.'
+    elif isinstance(exc, psycopg.OperationalError):
+        detail = 'Database connection failed. Check the connection settings and database availability.'
+    else:
+        detail = 'Database request failed. Check the database configuration and server logs.'
+    return JSONResponse(status_code=503, content={'detail':detail})
 
 
 @app.middleware('http')
@@ -48,12 +55,33 @@ async def protect(request: Request, call_next):
     return response
 
 
+schema_ready = False
+
+
 def database():
+    global schema_ready
     with connect() as db:
+        # ASGI hosts can import app.py directly, bypassing the run.py launcher.
+        if not schema_ready:
+            with db.transaction():
+                missing = db.execute("""
+                    SELECT 1 FROM unnest(ARRAY['firms','users','sessions','clients','assignments',
+                                                'documents','passages','messages']) AS tables(name)
+                    WHERE to_regclass(name) IS NULL LIMIT 1
+                """).fetchone()
+                if missing:
+                    create_tables(db)
+            schema_ready = True
         yield db
 
 
 DB = Depends(database, scope='function')
+
+
+@app.get('/healthz')
+def health(db=DB):
+    db.execute('SELECT 1 FROM clients LIMIT 1')
+    return {'status':'ok'}
 
 
 def member(request: Request, db=DB):

@@ -10,15 +10,29 @@ ROOT = Path(__file__).resolve().parent
 LOCAL = ROOT / '.local'
 
 
+class MissingDatabaseURL(RuntimeError):
+    pass
+
+
 def connect():
-    url = os.getenv('DATABASE_URL') or (LOCAL / 'postgres/url').read_text().strip()
-    return psycopg.connect(url, row_factory=dict_row, connect_timeout=5)
+    url = os.getenv('DATABASE_URL', '').strip() or os.getenv('POSTGRES_URL', '').strip()
+    if not url and not os.getenv('VERCEL'):
+        local_url = LOCAL / 'postgres/url'
+        if local_url.is_file():
+            url = local_url.read_text().strip()
+    if not url:
+        raise MissingDatabaseURL('Set DATABASE_URL or start the local database with local-db.ps1.')
+    return psycopg.connect(url, row_factory=dict_row, connect_timeout=5, prepare_threshold=None)
+
+
+def create_tables(db):
+    db.execute("SELECT pg_advisory_xact_lock(8723103)")
+    db.execute((ROOT / 'schema.sql').read_text(encoding='utf-8'))
 
 
 def initialize():
     with connect() as db:
-        db.execute("SELECT pg_advisory_xact_lock(8723103)")
-        db.execute((ROOT / 'schema.sql').read_text())
+        create_tables(db)
 
 
 def password_hash(password, salt=None):
